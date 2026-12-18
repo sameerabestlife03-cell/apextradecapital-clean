@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ApexTradeCapital — Trading & IB Portal</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: #070b14; color: #e5e7eb; }
+    .top { display: flex; justify-content: space-between; align-items: center; padding: 14px 22px; background: #0d1322; border-bottom: 1px solid #1e293b; }
+    .brand { font-size: 20px; font-weight: 800; color: #f59e0b; }
+    .pill { background: #1f2937; color: #fbbf24; padding: 4px 10px; border-radius: 999px; font-size: 12px; margin-left: 8px; }
+    .btn { border: 0; border-radius: 8px; padding: 10px 14px; font-weight: 700; cursor: pointer; }
+    .btn-gold { background: #f59e0b; color: #0b0f19; }
+    .btn-red { background: #dc2626; color: #fff; }
+    .btn-green { background: #16a34a; color: #fff; }
+    .btn-pink { background: #d946ef; color: #fff; }
+    .wrap { max-width: 1200px; margin: 22px auto; padding: 0 16px; }
+    .card { background: #0f172a; border: 1px solid #1e293b; border-radius: 12px; padding: 18px; margin-bottom: 16px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .stat-label { font-size: 11px; color: #94a3b8; text-transform: uppercase; }
+    .stat-val { font-size: 24px; font-weight: 800; margin-top: 6px; color: #fbbf24; }
+    .layout { display: grid; grid-template-columns: 240px 1fr; gap: 16px; }
+    .nav button { display: block; width: 100%; text-align: left; background: transparent; color: #cbd5e1; border: 0; padding: 12px; border-radius: 8px; cursor: pointer; font-weight: 600; margin-bottom: 6px; }
+    .nav button.active { background: #f59e0b; color: #0b0f19; }
+    input, select { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #334155; background: #0b1220; color: #fff; margin: 6px 0 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { border-bottom: 1px solid #1e293b; padding: 9px; text-align: left; }
+    .bar { width: 100%; height: 8px; background: #1e293b; border-radius: 999px; overflow: hidden; margin-top: 4px; }
+    .bar > div { height: 100%; background: #f59e0b; }
+    .auth-box { max-width: 420px; margin: 60px auto; }
+    .msg { padding: 10px; border-radius: 8px; margin-bottom: 12px; background: #1e293b; color: #fbbf24; }
+    @media (max-width: 800px) { .layout { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <div><span class="brand">ApexTradeCapital</span><span class="pill">Trading & IB Portal</span></div>
+    <div id="topUser"></div>
+  </div>
+
+  <div class="wrap">
+    <div id="msgBox" class="msg" style="display:none;"></div>
+
+    <div id="authView" class="card auth-box">
+      <div style="display:flex; gap:8px; margin-bottom:14px;">
+        <button class="btn btn-gold" style="flex:1;" onclick="showAuth('login')">Login</button>
+        <button class="btn" style="flex:1; background:#1e293b; color:#fff;" onclick="showAuth('register')">Register</button>
+      </div>
+      <form id="loginForm">
+        <label>Email</label><input type="email" id="loginEmail" required />
+        <label>Password</label><input type="password" id="loginPass" required />
+        <button class="btn btn-gold" style="width:100%;">Login</button>
+      </form>
+      <form id="registerForm" style="display:none;">
+        <label>Full Name</label><input type="text" id="regName" required />
+        <label>Email</label><input type="email" id="regEmail" required />
+        <label>Password</label><input type="password" id="regPass" required />
+        <label>Referral Code (Optional)</label><input type="text" id="regRef" placeholder="e.g. ATC123456" />
+        <button class="btn btn-green" style="width:100%;">Create Account</button>
+      </form>
+    </div>
+
+    <div id="appView" style="display:none;" class="layout">
+      <div class="card nav" id="sideNav"></div>
+      <div id="mainPanel"></div>
+    </div>
+  </div>
+
+  <script>
+    const API = '';
+    let token = localStorage.getItem('apex_token') || '';
+    let me = null;
+    let tab = 'overview';
+
+    const num = (v, fb = 0) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : fb;
+    };
+    const money = (v) => '$' + num(v, 0).toFixed(2);
+
+    function pkgExpiryInfo(p) {
+      const inv = num(p.invested_amount);
+      const ear = num(p.earned_amount);
+      const cap = num(p.max_earning_limit, inv * 2) || (inv * 2) || 1;
+      const roiPct = Math.min(100, Math.max(0, (ear / cap) * 100));
+
+      const startMs = new Date(p.approved_at || p.created_at || Date.now()).getTime();
+      const termDays = 400;
+      const elapsedDays = Math.max(0, Math.floor((Date.now() - startMs) / 86400000));
+      const remDays = Math.max(0, termDays - elapsedDays);
+      const timePct = Math.min(100, Math.max(0, (elapsedDays / termDays) * 100));
+      const isExpired = p.status === 'completed' || ear >= cap || remDays === 0;
+      return { cap, roiPct, elapsedDays, remDays, timePct, isExpired };
+    }
+
+    function msg(text) {
+      const el = document.getElementById('msgBox');
+      el.textContent = text;
+      el.style.display = 'block';
+      setTimeout(() => { el.style.display = 'none'; }, 4000);
+    }
+
+    function showAuth(mode) {
+      document.getElementById('loginForm').style.display = mode === 'login' ? 'block' : 'none';
+      document.getElementById('registerForm').style.display = mode === 'register' ? 'block' : 'none';
+    }
+
+    async function api(url, opts = {}) {
+      const headers = Object.assign({}, opts.headers || {});
+      if (token) headers.Authorization = 'Bearer ' + token;
+      const res = await fetch(API + url, Object.assign({}, opts, { headers }));
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Request failed');
+      return data;
+    }
+
+    document.getElementById('loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const d = await api('/api/auth/login', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: loginEmail.value, password: loginPass.value })
+        });
+        token = d.token; localStorage.setItem('apex_token', token); await boot();
+      } catch (err) { msg(err.message); }
+    });
+
+    document.getElementById('registerForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const d = await api('/api/auth/register', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ full_name: regName.value, email: regEmail.value, password: regPass.value, ref_code: regRef.value.trim() })
+        });
+        token = d.token; localStorage.setItem('apex_token', token); msg('Registered!'); await boot();
+      } catch (err) { msg(err.message); }
+    });
+
+    function logout() { token = ''; localStorage.removeItem('apex_token'); location.reload(); }
+
+    async function boot() {
+      try {
+        const dash = await api('/api/dashboard');
+        me = dash.user;
+        document.getElementById('authView').style.display = 'none';
+        document.getElementById('appView').style.display = 'grid';
+        document.getElementById('topUser').innerHTML = `${me.full_name} (${String(me.role || 'user').toUpperCase()}) <button class="btn btn-red" onclick="logout()">Logout</button>`;
+        renderNav();
+        await renderTab(dash);
+      } catch {
+        document.getElementById('authView').style.display = 'block';
+        document.getElementById('appView').style.display = 'none';
+      }
+    }
+
+    function renderNav() {
+      const items = me.role === 'admin'
+        ? [['overview', 'Overview & Actions'], ['packages', 'Packages'], ['users', 'All Users'], ['dw', 'Deposits & Withdrawals'], ['settings', 'Settings & ROI']]
+        : [['overview', 'Dashboard'], ['deposit', 'Deposit Package'], ['wallet', 'Binance Wallet'], ['withdraw', 'Withdraw'], ['referrals', 'Referral / IB']];
+      document.getElementById('sideNav').innerHTML = items.map(([k, l]) =>
+        `<button class="${tab === k ? 'active' : ''}" onclick="tab='${k}'; boot();">${l}</button>`
+      ).join('');
+    }
+
+    async function renderTab(dash) {
+      const panel = document.getElementById('mainPanel');
+      if (me.role === 'admin') {
+        const ov = await api('/api/admin/overview');
+        const pendingDep = ov.packages.filter(p => p.status === 'pending');
+        const pendingWd = ov.withdrawals.filter(w => w.status === 'pending');
+        const activeTotal = ov.packages.filter(p => p.status === 'active').reduce((s, p) => s + num(p.invested_amount), 0);
+        const paidTotal = ov.withdrawals.filter(w => w.status === 'approved').reduce((s, w) => s + num(w.net_amount), 0);
+
+        let html = `
+          <div class="grid">
+            <div class="card"><div class="stat-label">Total Users</div><div class="stat-val">${ov.users.length}</div></div>
+            <div class="card"><div class="stat-label">Active Deposits</div><div class="stat-val">${money(activeTotal)}</div></div>
+            <div class="card"><div class="stat-label">Pending Withdrawals</div><div class="stat-val">${money(pendingWd.reduce((s,w)=>s+num(w.amount),0))}</div></div>
+            <div class="card"><div class="stat-label">Total Paid Out</div><div class="stat-val">${money(paidTotal)}</div></div>
+          </div>
+        `;
+
+        if (tab === 'overview') {
+          html += `
+            <div class="card">
+              <h3>Bonus Wallet / Main Balance Adjust</h3>
+              <label>Select User</label>
+              <select id="adjUser">${ov.users.map(u => `<option value="${u.id}">${u.full_name} (${u.email})</option>`).join('')}</select>
+              <label>Action</label>
+              <select id="adjAction"><option value="credit_bonus">Credit Bonus (+Main, +Bonus, +2X Cap)</option><option value="debit_main">Debit Main Wallet</option></select>
+              <label>Amount (USD)</label><input type="number" id="adjAmt" step="0.01" />
+              <label>Note</label><input type="text" id="adjNote" placeholder="e.g. Promotional Bonus" />
+              <button class="btn btn-pink" onclick="adjustWallet()">Apply Wallet Adjustment</button>
+            </div>
+            <div class="card"><button class="btn btn-gold" onclick="runROI()">Run Daily ROI & IB Commission Now</button></div>
+          `;
+        } else if (tab === 'packages') {
+          const pkgs = await api('/api/packages');
+          html += `
+            <div class="card">
+              <h3>Add New Package</h3>
+              <form id="addPkgForm">
+                <label>Package Name</label><input type="text" name="name" placeholder="e.g. Diamond Plan" required />
+                <label>Amount (USD)</label><input type="number" name="amount" step="0.01" placeholder="e.g. 2500" required />
+                <label>Daily ROI Rate (%)</label><input type="number" name="daily_rate_pct" step="0.01" value="0.5" required />
+                <label>Max Multiplier (e.g. 2 = 200%)</label><input type="number" name="max_multiplier" step="0.1" value="2" required />
+                <label>Registration Fee (USD)</label><input type="number" name="reg_fee" step="0.01" value="10" required />
+                <label>Description (Optional)</label><input type="text" name="description" placeholder="0.50% daily ROI up to 200% cap" />
+                <button class="btn btn-gold">Add Package</button>
+              </form>
+            </div>
+            <div class="card">
+              <h3>Existing Packages (${pkgs.length})</h3>
+              <table>
+                <tr><th>ID</th><th>Name</th><th>Amount</th><th>Daily %</th><th>Cap</th><th>Description</th><th>Action</th></tr>
+                ${pkgs.map(p => `<tr>
+                  <td>${p.id}</td><td>${p.name}</td><td>${money(p.amount)}</td>
+                  <td>${(num(p.daily_rate, 0.005) * 100).toFixed(2)}%</td>
+                  <td>${(num(p.max_multiplier, 2) * 100).toFixed(0)}%</td>
+                  <td>${p.description || '-'}</td>
+                  <td><button class="btn btn-red" onclick="deletePkg(${p.id})">Delete</button></td>
+                </tr>`).join('')}
+              </table>
+            </div>
+          `;
+        } else if (tab === 'users') {
+          html += `<div class="card"><h3>All Users (${ov.users.length})</h3><table><tr><th>ID</th><th>Name</th><th>Email</th><th>Ref</th><th>Main</th><th>IB</th><th>Actions</th></tr>${
+            ov.users.map(u => `<tr>
+              <td>${u.id}</td><td>${u.full_name}</td><td>${u.email}</td><td>${u.referral_code || '-'}</td>
+              <td>${money(u.wallet_balance)}</td><td>${money(u.ib_balance)}</td>
+              <td>
+                <button class="btn btn-green" onclick='editProfile(${JSON.stringify({
+                  id: u.id, full_name: u.full_name, email: u.email, referral_code: u.referral_code || '', role: u.role || 'user'
+                })})'>Edit Profile</button>
+                <button class="btn btn-gold" onclick="resetPass(${u.id})">Reset Pass</button>
+              </td>
+            </tr>`).join('')
+          }</table></div>`;
+        } else if (tab === 'dw') {
+          html += `
+            <div class="card"><h3>Deposits (${pendingDep.length} pending)</h3><table><tr><th>User</th><th>Package</th><th>Amount</th><th>TXID</th><th>Status</th><th>Action</th></tr>${
+              ov.packages.map(p => `<tr>
+                <td>${p.email}</td><td>${p.package_name || 'Package'}</td><td>${money(p.invested_amount)}</td><td>${p.txid || '-'}</td><td>${p.status}</td>
+                <td>${p.status === 'pending' ? `<button class="btn btn-green" onclick="actPkg(${p.id},'approve')">Approve</button> <button class="btn btn-red" onclick="actPkg(${p.id},'reject')">Reject</button>` : ''}</td>
+              </tr>`).join('')
+            }</table></div>
+            <div class="card"><h3>Withdrawals (${pendingWd.length} pending)</h3><table><tr><th>User</th><th>Source</th><th>Net</th><th>Status</th><th>Action</th></tr>${
+              ov.withdrawals.map(w => `<tr>
+                <td>${w.email}</td><td>${w.source_wallet}</td><td>${money(w.net_amount)}</td><td>${w.status}</td>
+                <td>${w.status === 'pending' ? `<button class="btn btn-green" onclick="actWd(${w.id},'approve')">Approve</button> <button class="btn btn-red" onclick="actWd(${w.id},'reject')">Reject</button>` : ''}</td>
+              </tr>`).join('')
+            }</table></div>
+          `;
+        } else if (tab === 'settings') {
+          html += `
+            <div class="card"><h3>Platform Rates & Fees</h3>
+              <label>Daily ROI Rate (%)</label><input type="number" step="0.01" id="roiRate" value="${num(ov.settings.daily_roi_rate, 0.5)}" />
+              <label>IB Daily Rate (%)</label><input type="number" step="0.01" id="ibRate" value="${num(ov.settings.ib_daily_rate, 5)}" />
+              <label>First Package Registration Fee (USD)</label><input type="number" step="0.01" id="regFee" value="${num(ov.settings.reg_fee_amount, 10)}" />
+              <label>Withdrawal Fee (%)</label><input type="number" step="0.01" id="wdFee" value="${num(ov.settings.withdraw_fee_pct, 5)}" />
+              <button class="btn btn-gold" onclick="saveRates()">Save Settings</button>
+            </div>
+          `;
+        }
+        panel.innerHTML = html;
+
+        const addPkgForm = document.getElementById('addPkgForm');
+        if (addPkgForm) {
+          addPkgForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const fd = new FormData(addPkgForm);
+            try {
+              const d = await api('/api/admin/packages', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(Object.fromEntries(fd.entries()))
+              });
+              msg(d.message); boot();
+            } catch (err) { msg(err.message); }
+          });
+        }
+        return;
+      }
+
+      const pkgs = await api('/api/packages');
+      const u = dash.user;
+      let html = `
+        <div class="grid">
+          <div class="card"><div class="stat-label">Main Wallet</div><div class="stat-val">${money(u.wallet_balance)}</div></div>
+          <div class="card"><div class="stat-label">IB Commission</div><div class="stat-val">${money(u.ib_balance)}</div></div>
+          <div class="card"><div class="stat-label">Total Earned</div><div class="stat-val">${money(u.total_earned)}</div></div>
+          <div class="card"><div class="stat-label">Referral Code</div><div class="stat-val">${u.referral_code || '-'}</div></div>
+        </div>
+      `;
+
+      if (tab === 'overview') {
+        html += `<div class="card"><h3>My Packages</h3><table><tr><th>Package</th><th>Invested</th><th>Earned</th><th>Cap</th><th>Progress & Expiry</th><th>Status</th></tr>${
+          dash.packages.map(p => {
+            const inv = num(p.invested_amount);
+            const ear = num(p.earned_amount);
+            const info = pkgExpiryInfo(p);
+            return `<tr>
+              <td>${p.package_name || 'Package'}</td>
+              <td>${money(inv)}</td>
+              <td>${money(ear)}</td>
+              <td>${money(info.cap)}</td>
+              <td style="min-width:150px;">
+                ${info.roiPct.toFixed(1)}% cap
+                <div class="bar"><div style="width:${info.roiPct}%"></div></div>
+                <div style="font-size:11px; color:#94a3b8; margin-top:4px;">
+                  ${info.isExpired ? 'Expired / Completed' : `${info.remDays}d left (${info.timePct.toFixed(0)}%)`}
+                </div>
+                <div class="bar"><div style="width:${info.timePct}%; background:#38bdf8;"></div></div>
+              </td>
+              <td>${info.isExpired ? 'completed' : p.status}</td>
+            </tr>`;
+          }).join('')
+        }</table></div>`;
+      } else if (tab === 'deposit') {
+        html += `
+          <div class="card"><h3>Submit Deposit</h3>
+            <form id="depForm" enctype="multipart/form-data">
+              <label>Select Package</label>
+              <select name="package_id">${pkgs.map(p => `<option value="${p.id}">${p.name} — ${money(p.amount)}</option>`).join('')}</select>
+              <label>Binance TXID</label><input type="text" name="txid" required />
+              <label>Receipt Image (Optional)</label><input type="file" name="receipt" accept="image/*" />
+              <button class="btn btn-gold">Submit Deposit</button>
+            </form>
+          </div>
+        `;
+      } else if (tab === 'wallet') {
+        const w = dash.wallet || {};
+        html += `
+          <div class="card"><h3>Binance Wallet</h3>
+            <form id="walForm" enctype="multipart/form-data">
+              <label>Binance UID</label><input type="text" name="binance_uid" value="${w.binance_uid || ''}" />
+              <label>Binance Pay ID</label><input type="text" name="binance_pay_id" value="${w.binance_pay_id || ''}" />
+              <label>Wallet Address</label><input type="text" name="wallet_address" value="${w.wallet_address || ''}" />
+              <label>Network</label><input type="text" name="network" value="${w.network || 'BEP20'}" />
+              <label>QR Code (Optional)</label><input type="file" name="binance_qr" accept="image/*" />
+              <button class="btn btn-gold">Save Wallet</button>
+            </form>
+          </div>
+        `;
+      } else if (tab === 'withdraw') {
+        html += `
+          <div class="card"><h3>Withdraw (${num(dash.settings.withdraw_fee_pct, 5)}% Fee)</h3>
+            <label>Source</label><select id="wdSrc"><option value="main">Main Wallet</option><option value="ib">IB Wallet</option></select>
+            <label>Amount (USD)</label><input type="number" step="0.01" id="wdAmt" />
+            <button class="btn btn-green" onclick="doWithdraw()">Request Withdrawal</button>
+          </div>
+          <div class="card"><h3>Withdrawal History</h3><table><tr><th>Source</th><th>Amount</th><th>Fee</th><th>Net</th><th>Status</th></tr>${
+            dash.withdrawals.map(w => `<tr><td>${w.source_wallet}</td><td>${money(w.amount)}</td><td>${money(w.fee_amount)}</td><td>${money(w.net_amount)}</td><td>${w.status}</td></tr>`).join('')
+          }</table></div>
+        `;
+      } else if (tab === 'referrals') {
+        html += `
+          <div class="card"><h3>Referral Code: ${u.referral_code}</h3>
+            <p>Referred Users: ${dash.referrals.length}</p>
+            <table><tr><th>Name</th><th>Email</th></tr>${dash.referrals.map(r => `<tr><td>${r.full_name}</td><td>${r.email}</td></tr>`).join('')}</table>
+          </div>
+          <div class="card"><h3>IB Commission History</h3><table><tr><th>From User</th><th>Invested</th><th>Commission</th><th>Date</th></tr>${
+            dash.commissions.map(c => `<tr><td>#${c.from_user_id}</td><td>${money(c.invested_amount)}</td><td>${money(c.commission_amount)}</td><td>${String(c.created_at || '').slice(0,10)}</td></tr>`).join('')
+          }</table></div>
+        `;
+      }
+      panel.innerHTML = html;
+
+      const depForm = document.getElementById('depForm');
+      if (depForm) depForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try {
+          const d = await api('/api/user/invest', { method: 'POST', body: new FormData(depForm) });
+          msg(d.message); tab = 'overview'; boot();
+        } catch (err) { msg(err.message); }
+      });
+
+      const walForm = document.getElementById('walForm');
+      if (walForm) walForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try {
+          const d = await api('/api/user/wallet', { method: 'POST', body: new FormData(walForm) });
+          msg(d.message);
+        } catch (err) { msg(err.message); }
+      });
+    }
+
+    async function adjustWallet() {
+      try {
+        const d = await api('/api/admin/wallet-adjust', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ user_id: adjUser.value, action: adjAction.value, amount: adjAmt.value, note: adjNote.value })
+        });
+        msg(d.message); boot();
+      } catch (err) { msg(err.message); }
+    }
+    async function editProfile(u) {
+      const full_name = prompt('Full Name:', u.full_name);
+      if (full_name === null) return;
+      const email = prompt('Email:', u.email);
+      if (email === null) return;
+      const referral_code = prompt('Referral Code:', u.referral_code || '');
+      if (referral_code === null) return;
+      const role = prompt('Role (user / admin):', u.role || 'user');
+      if (role === null) return;
+      const password = prompt('New Password (leave blank to keep current):', '');
+      try {
+        const d = await api(`/api/admin/users/${u.id}/profile`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ full_name, email, referral_code, role, password })
+        });
+        msg(d.message); boot();
+      } catch (err) { msg(err.message); }
+    }
+    async function resetPass(id) {
+      const password = prompt('Enter new password (min 6 chars):');
+      if (!password) return;
+      try {
+        const d = await api(`/api/admin/users/${id}/password`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password })
+        });
+        msg(d.message);
+      } catch (err) { msg(err.message); }
+    }
+    async function deletePkg(id) {
+      if (!confirm('Delete this package?')) return;
+      try {
+        const d = await api(`/api/admin/packages/${id}`, { method: 'DELETE' });
+        msg(d.message); boot();
+      } catch (err) { msg(err.message); }
+    }
+    async function actPkg(id, action) {
+      try { const d = await api(`/api/admin/packages/${id}/${action}`, { method: 'POST' }); msg(d.message); boot(); } catch (err) { msg(err.message); }
+    }
+    async function actWd(id, action) {
+      try { const d = await api(`/api/admin/withdrawals/${id}/${action}`, { method: 'POST' }); msg(d.message); boot(); } catch (err) { msg(err.message); }
+    }
+    async function saveRates() {
+      try {
+        const d = await api('/api/admin/settings', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ daily_roi_rate: roiRate.value, ib_daily_rate: ibRate.value, reg_fee_amount: regFee.value, withdraw_fee_pct: wdFee.value })
+        });
+        msg(d.message);
+      } catch (err) { msg(err.message); }
+    }
+    async function runROI() {
+      try { const d = await api('/api/admin/run-roi', { method: 'POST' }); msg(d.message); boot(); } catch (err) { msg(err.message); }
+    }
+    async function doWithdraw() {
+      try {
+        const d = await api('/api/user/withdraw', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ source_wallet: wdSrc.value, amount: wdAmt.value })
+        });
+        msg(d.message); tab = 'overview'; boot();
+      } catch (err) { msg(err.message); }
+    }
+
+    if (token) boot();
+  </script>
+</body>
+</html>
